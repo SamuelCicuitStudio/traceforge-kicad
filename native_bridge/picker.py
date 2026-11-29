@@ -4,6 +4,8 @@ import os
 import pcbnew
 import wx
 
+from signal_path_analyzer.native_selection import current_selection
+
 _active = None
 
 
@@ -22,7 +24,7 @@ def begin(board, payload, reply):
     mode = payload.get('mode', 'endpoint')
     if mode not in ('endpoint', 'net'):
         raise ValueError('Unknown PCB picking mode.')
-    for item in list(pcbnew.GetCurrentSelection()):
+    for item in list(current_selection()):
         item.ClearSelected()
     for fp in board.GetFootprints():
         for pad in fp.Pads():
@@ -63,7 +65,7 @@ def capture(job):
     if (board is None or os.path.normcase(os.path.abspath(board.GetFileName())) != job['board']):
         finish(error='The open board changed while picking. Start again.')
         return
-    items = list(pcbnew.GetCurrentSelection())
+    items = list(current_selection())
     if len(items) != 1:
         if not items:
             frame = next((w for w in wx.GetTopLevelWindows() if isinstance(w, wx.Frame)

@@ -772,8 +772,9 @@ class ResearchPanel(wx.Panel):
 
     def show_image(self, code, data):
         if self.selected and self.selected.code == code:
-            image = wx.Image(io.BytesIO(data)).Scale(56, 56, wx.IMAGE_QUALITY_HIGH)
-            self.photo.SetBitmap(wx.Bitmap(image))
+            image = wx.Image(io.BytesIO(data))
+            if image.IsOk():
+                self.photo.SetBitmap(wx.Bitmap(image.Scale(56, 56, wx.IMAGE_QUALITY_HIGH)))
 
     def detail_loaded(self, part):
         if self.selected and self.selected.code == part.code:

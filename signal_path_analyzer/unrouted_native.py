@@ -5,6 +5,7 @@ from collections import defaultdict
 
 import pcbnew as k
 
+from .cancellation import checker
 from .unrouted_core import links_between, row_identity
 
 _CACHE = {}
@@ -34,24 +35,37 @@ def anchors(item):
 
 
 def scan(board, payload=None):
+    steps = scan_steps(board, payload)
+    while True:
+        try:
+            next(steps)
+        except StopIteration as finished:
+            return finished.value
+
+
+def scan_steps(board, payload=None):
     started = time.monotonic()
-    board.BuildConnectivity()
+    cancel = checker((payload or {}).get('cancel_file'))
     conn = board.GetConnectivity()
-    conn.RecalculateRatsnest()
     by_net = defaultdict(dict)
     for item in copper_items(board):
         if item.GetNetCode() > 0:
             by_net[item.GetNetCode()][identity(item)] = item
     rows = []
     for _code, items in sorted(by_net.items()):
+        cancel()
+        yield
         if time.monotonic()-started > 100:
             raise RuntimeError('Unrouted scan exceeded 100 seconds. '
                                'No partial result was published.')
         remaining = set(items)
         clusters = []
         has_copper = any(not isinstance(item, k.PAD) for item in items.values())
-        while remaining:
-            key = min(remaining)
+        for key in sorted(items):
+            if key not in remaining:
+                continue
+            cancel()
+            yield
             seed = items[key]
             connected = list(conn.GetConnectedItems(seed))
             # Do not union through a zone PARENT object: separate fill islands share
@@ -59,8 +73,7 @@ def scan(board, payload=None):
             ids = {identity(item) for item in connected if identity(item) in items}
             ids.add(key)
             remaining.difference_update(ids)
-            points = [a for item_id in sorted(ids) for a in anchors(items[item_id])]
-            clusters.append(points)
+            clusters.append(ids)
             has_copper |= any(isinstance(item, k.ZONE) for item in connected)
         if len(clusters) < 2:
             continue
@@ -69,7 +82,11 @@ def scan(board, payload=None):
                                'scan is too large for this tool.')
         net = next(iter(items.values())).GetNetname()
         netclass = next(iter(items.values())).GetNetClassName()
-        for row in links_between(clusters):
+        points = []
+        for cluster in clusters:
+            yield
+            points.append([a for item_id in sorted(cluster) for a in anchors(items[item_id])])
+        for row in links_between(points):
             row.update(net=net, netclass=netclass, clusters=len(clusters),
                        status='Remaining gap' if has_copper else 'Unrouted net')
             row['id'] = row_identity(net, row['a'], row['b'])
@@ -89,7 +106,6 @@ def focus(board, payload):
     items = {identity(item): item for item in copper_items(board)}
     if any(row[end]['id'] not in items for end in ('a', 'b')):
         return dict(resolved=True, message='Endpoint changed or removed; refresh the list.')
-    board.BuildConnectivity()
     conn = board.GetConnectivity()
     first, second = items[row['a']['id']], items[row['b']['id']]
     if identity(second) in {identity(item) for item in conn.GetConnectedItems(first)}:

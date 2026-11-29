@@ -10,6 +10,7 @@ import pcbnew
 import wx
 
 from .cancellation import checker
+from .native_selection import current_selection
 from .stitching import (
     MAX_CANDIDATES,
     fence_gaps,
@@ -109,13 +110,22 @@ def catalog(board, store=None):
         owned = {k: live[k] for k in record['vias'] if k in live}
         if not owned:
             continue
-        modified = sum(not unchanged(v, record['vias'][k], record['settings']['net'])
+        offset = common_translation(owned, record['vias'])
+        modified = sum(not unchanged(v, record['vias'][k], record['settings']['net'], offset)
                        for k, v in owned.items())
+        display_record = record
+        region = record['region']
+        if offset != (0, 0) and region['kind'] == 'polygon':
+            points = [[round(x + offset[0] / 1e6, 6), round(y + offset[1] / 1e6, 6)]
+                      for x, y in region['points']]
+            display_record = dict(record, region=dict(region, points=points))
         result.append(dict(id=key, name=record['name'],
                            net=next(iter(owned.values())).GetNetname(), count=len(owned),
                            status='Managed' if not modified else
                            f'{modified} manually edited vias will be preserved',
-                           extra=0, record=record))
+                           removable=len(owned) - modified, extra=0,
+                           points=[point_mm(v.GetPosition()) for v in owned.values()],
+                           record=display_record))
     return result
 
 
@@ -129,7 +139,7 @@ def scene(board, trace_mode=False):
         if net.GetNetname():
             nc = ds.m_NetSettings.GetEffectiveNetClass(net.GetNetname())
             nets[net.GetNetname()] = [nc.GetViaDiameter() / 1e6, nc.GetViaDrill() / 1e6]
-    selected = [item for item in pcbnew.GetCurrentSelection()
+    selected = [item for item in current_selection()
                 if isinstance(item, (pcbnew.ZONE, pcbnew.PCB_SHAPE))]
     selection, selection_error = None, None
     if len(selected) == 1:
@@ -195,14 +205,30 @@ def resolve(board, values):
     return values, net
 
 
-def unchanged(via, old, net):
-    now = [*point_mm(via.GetPosition()), via.GetWidth(pcbnew.F_Cu) / 1e6,
-           via.GetDrillValue() / 1e6]
+def common_translation(live, saved):
+    # Accept a board/set move only when every surviving UUID has the same
+    # displacement and there are at least two distinct original positions.
+    offsets = set()
+    originals = set()
+    for key, via in live.items():
+        x, y = (round(value * 1e6) for value in saved[key][:2])
+        position = via.GetPosition()
+        offsets.add((position.x - x, position.y - y))
+        if len(offsets) > 1:
+            return (0, 0)
+        originals.add((x, y))
+    return offsets.pop() if len(originals) >= 2 else (0, 0)
+
+
+def unchanged(via, old, net, offset=(0, 0)):
+    position = via.GetPosition()
     return (via.GetNetname() == net and not via.IsLocked() and
             via.GetViaType() == pcbnew.VIATYPE_THROUGH and
+            abs(position.x - round(old[0] * 1e6) - offset[0]) <= 1 and
+            abs(position.y - round(old[1] * 1e6) - offset[1]) <= 1 and
+            abs(via.GetDrillValue() / 1e6 - old[3]) <= 1e-6 and
             all(abs(via.GetWidth(layer) / 1e6 - old[2]) <= 1e-6
-                for layer in via.GetBoard().GetEnabledLayers().CuStack()) and
-            all(abs(a - b) <= 1e-6 for a, b in zip(old, now)))
+                for layer in via.GetBoard().GetEnabledLayers().CuStack()))
 
 
 def ownership(board, identities, store, select=False):
@@ -212,8 +238,10 @@ def ownership(board, identities, store, select=False):
         record = store['records'].get(key)
         if record is None:
             raise ValueError('Stitching ownership is missing; refresh the set list.')
-        vias = [live[k] for k, old in record['vias'].items() if k in live and
-                (select or unchanged(live[k], old, record['settings']['net']))]
+        owned = {k: live[k] for k in record['vias'] if k in live}
+        offset = common_translation(owned, record['vias'])
+        vias = [v for k, v in owned.items() if
+                select or unchanged(v, record['vias'][k], record['settings']['net'], offset)]
         chosen.append((key, vias))
     return chosen
 
@@ -566,7 +594,7 @@ def dispatch(board, operation, payload):
     store = load_store(board.GetFileName())
     if operation == 'stitch_select':
         chosen = ownership(board, payload['ids'], store, select=True)
-        for item in pcbnew.GetCurrentSelection():
+        for item in current_selection():
             item.ClearSelected()
             if isinstance(item, pcbnew.PCB_GROUP):
                 for child in item.GetItems():

@@ -78,6 +78,21 @@ with tempfile.TemporaryDirectory() as folder:
         finally:
             page.submit = original_submit
             components_ui.lcsc_retail.lookup_pricing = original_lookup
+        from signal_path_analyzer.lcsc_research_backend import Page, Part
+
+        panel.activate_tool("components.search")
+        catalog = page.catalog_panel
+        part = Part("C45783", mpn="Fixture-22uF", specs={"Voltage": "25 V"})
+        catalog.task = lambda *args: None
+        catalog.show_page(Page([part], 1, 1, 1, "fixture", "test"))
+        catalog.results.SelectRow(0)
+        catalog.select()
+        assert catalog.results.GetItemCount() == 1
+        assert "Fixture-22uF" in catalog.identity.GetLabel()
+        assert catalog.detail.IsShown()
+        panel.activate_tool("signals.paths")
+        panel.activate_tool("components.search")
+        assert catalog.detail.IsShown() and page.book.GetSize().width > 0
         panel.SetSize((820, 560))
         panel.Layout()
         if "--screenshots" in sys.argv:

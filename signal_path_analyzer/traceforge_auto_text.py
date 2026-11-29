@@ -11,6 +11,8 @@ from collections import defaultdict
 from dataclasses import dataclass, replace
 from typing import Any, Optional
 
+from .native_selection import current_selection
+
 IU_PER_MM = 1_000_000.0
 MAX_LABELS = 1000
 MAX_CANDIDATES_PER_LABEL = 320
@@ -556,7 +558,7 @@ def _selection_ids(board: Any, scope: str) -> list[str]:
         return sorted(_uid(fp) for fp in board.GetFootprints())
     if scope != 'selected':
         raise ValueError('Scope must be selected or all.')
-    current = list(pcbnew.GetCurrentSelection())
+    current = list(current_selection())
     keys = set()
     visited = set()
 

@@ -5,6 +5,7 @@ import math
 
 import pcbnew
 
+from .native_selection import current_selection
 from .stitching_native import transaction
 
 
@@ -21,7 +22,7 @@ def _angle(value):
 
 
 def _selected():
-    items = list(pcbnew.GetCurrentSelection())
+    items = list(current_selection())
     if not items:
         raise ValueError('Select a component in PCB Editor first.')
     supported = (pcbnew.FOOTPRINT,)

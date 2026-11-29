@@ -5,12 +5,13 @@ import math
 
 import pcbnew
 
+from .native_selection import current_selection
 from .trace_fence import order_path
 
 
 def read_trace(board, identities=None):
     if identities is None:
-        chosen = list(pcbnew.GetCurrentSelection())
+        chosen = list(current_selection())
         if not chosen or any(not isinstance(t, pcbnew.PCB_TRACK) or
                              isinstance(t, pcbnew.PCB_VIA) for t in chosen):
             raise ValueError('Select track segments/arcs of one RF trace in PCB Editor '

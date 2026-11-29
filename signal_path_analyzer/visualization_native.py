@@ -9,6 +9,8 @@ import pcbnew
 import wx
 import wx.grid
 
+from .native_selection import current_selection
+
 
 def _frame():
     frame = next((window for window in wx.GetTopLevelWindows()
@@ -83,7 +85,7 @@ def _save_project(board):
 
 def _selected_component_nets():
     footprints = {}
-    for item in pcbnew.GetCurrentSelection():
+    for item in current_selection():
         if isinstance(item, pcbnew.FOOTPRINT):
             footprints[item.m_Uuid.AsString()] = item
         elif isinstance(item, pcbnew.PAD) and hasattr(item, 'GetParentFootprint'):

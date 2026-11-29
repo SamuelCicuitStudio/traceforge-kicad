@@ -1,5 +1,5 @@
 """Conservative redundant-copper detection using exact integer geometry."""
-from collections import defaultdict
+from collections import Counter, defaultdict
 from math import gcd, hypot
 
 
@@ -44,6 +44,11 @@ def analyze(rows, check=None):
     """
     lines, arcs = defaultdict(list), defaultdict(list)
     mixed_width_tracks = defaultdict(list)
+    if check:
+        check()
+    endpoints = Counter((row['net'], row['layer'], tuple(point))
+                        for row in rows for point in (row['start'], row['end']))
+    anchored = {tuple(point) for row in rows for point in row.get('anchored', ())}
     for row in rows:
         if check:
             check()
@@ -116,19 +121,34 @@ def analyze(rows, check=None):
                     break
                 if min(end, right) > max(start, left):
                     partial.append(result(row, [other['id']], 'Retained overlap: review'))
-        # A component with a genuine partial overlap can be represented by one
-        # continuous segment. Exact duplicates/containment use deletion above.
+        # Join overlapping intervals and exact end-to-end continuations.
+        # Keep shared endpoints where other tracks, pads or vias need a junction.
         ordered = sorted(intervals, key=lambda entry: (entry[0], entry[1]))
         components, component, edge = [], [], None
+        joined = False
+        dx, dy = key[4:6]
+
+        def at(entry, value, dx=dx, dy=dy):
+            row = entry[2]
+            return (row['start'] if row['start'][0] * dx + row['start'][1] * dy == value
+                    else row['end'])
+
         for entry in ordered:
-            if component and entry[0] >= edge:
-                components.append(component)
+            start, _, row = entry
+            point = tuple(at(entry, start))
+            touches = (bool(component) and start == edge and point not in anchored
+                       and endpoints[row['net'], row['layer'], point] == 2
+                       and not row['protected'] and not component[-1][2]['protected'])
+            if component and start >= edge and not touches:
+                components.append((component, joined))
                 component = []
+                joined = False
+            joined |= touches
             component.append(entry)
             edge = max(edge, entry[1]) if edge is not None and len(component) > 1 else entry[1]
         if component:
-            components.append(component)
-        for component in components:
+            components.append((component, joined))
+        for component, joined in components:
             if check:
                 check()
             if len(component) < 2 or any(row['protected'] for _, _, row in component):
@@ -140,16 +160,10 @@ def analyze(rows, check=None):
                             check()
                         yield a < c < b < d
 
-            partial_overlap = any(crossings(component))
-            if not partial_overlap:
+            if not joined and not any(crossings(component)):
                 continue
             first = min(component, key=lambda entry: entry[0])
             last = max(component, key=lambda entry: entry[1])
-            dx, dy = key[4:6]
-            def at(entry, value, dx=dx, dy=dy):
-                row = entry[2]
-                return (row['start'] if row['start'][0] * dx + row['start'][1] * dy == value
-                        else row['end'])
             begin, finish = at(first, first[0]), at(last, last[1])
             fusions.append(dict(ids=sorted(row['id'] for _, _, row in component),
                                 net=first[2]['name'], layer=first[2]['layer'],
@@ -159,6 +173,7 @@ def analyze(rows, check=None):
     fused = {identity for item in fusions for identity in item['ids']}
     redundant = [row for row in redundant if row['id'] not in fused]
     removed = {row['id'] for row in redundant}
+    unavailable = removed | fused
     # A narrow straight copper capsule completely inside a retained wider one
     # adds no copper, including when the centerlines have a small offset or a
     # different angle. Preserve the wider shape and remove only the narrow one.
@@ -166,7 +181,7 @@ def analyze(rows, check=None):
     for group in mixed_width_tracks.values():
         if check:
             check()
-        if len(group) < 2:
+        if len({row['width'] for row in group}) < 2:
             continue
         buckets = defaultdict(list)
         for row in group:
@@ -183,16 +198,16 @@ def analyze(rows, check=None):
         for row in sorted(group, key=lambda item: -item['width']):
             if check:
                 check()
-            if row['protected'] or row['id'] in removed | fused:
+            if row['protected'] or row['id'] in unavailable:
                 continue
             x, y = row['start']
             keeper = next((other for other in buckets[x // cell, y // cell]
-                           if other['id'] not in removed | fused
+                           if other['width'] > row['width'] and other['id'] not in unavailable
                            and _inside_wider_track(row, other)), None)
             if keeper is not None:
                 redundant.append(result(row, [keeper['id']],
                                         'Fully covered by wider straight track'))
-                removed.add(row['id'])
+                unavailable.add(row['id'])
     partial = [row for row in partial if row['id'] not in fused]
     return dict(redundant=redundant, partial=partial, fusions=fusions,
                 removed_length_mm=sum(row['length_mm'] for row in redundant))

@@ -1,6 +1,7 @@
 """Native wx regression: Apply matches automatically without a selected table row."""
 import copy
 import sys
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -39,25 +40,40 @@ def native(operation, **payload):
 
 
 tab = create_tab(frame, native)
+
+
+def finish():
+    deadline = time.monotonic() + 5
+    while tab.working and time.monotonic() < deadline:
+        app.Yield()
+        time.sleep(.01)
+    assert not tab.working, tab.status.GetValue()
+
+
 try:
     tab.on_record(None)
+    finish()
     assert tab.apply_btn.IsEnabled()
     assert tab.table.GetFirstSelected() == -1
     tab.on_apply(None)
+    finish()
     assert calls == ['layout_clone_capture', 'layout_clone_target', 'layout_clone_apply']
     assert tab.table.GetFirstSelected() == -1
     assert 'Applied 2 footprints' in tab.status.GetValue()
     assert tab.apply_btn.IsEnabled()  # ready for another selected target group
     target = snapshot('NEXT', 80)
     tab.on_apply(None)
+    finish()
     assert calls[-2:] == ['layout_clone_target', 'layout_clone_apply']
     source['assets'] = dict(counts=dict(tracks=1, vias=1), preview=[
         dict(kind='copper', points=[[3, 10], [6, 10]], width=.25, layer='F.Cu'),
         dict(kind='copper', points=[[6, 10], [6, 14], [8, 14]], width=.25, layer='B.Cu'),
         dict(kind='via', points=[[6, 10]], width=.6, drill=.3, layer='via')])
     tab.on_record(None)
+    finish()
     tab.clone_mode.SetSelection(2)
     tab.on_scan(None)
+    finish()
     assert any(p['kind'] == 'copper' for p in tab.preview.scene)
     assert any(p['kind'] == 'via' for p in tab.preview.scene)
     assert any(p.get('ghost') for p in tab.preview.scene)

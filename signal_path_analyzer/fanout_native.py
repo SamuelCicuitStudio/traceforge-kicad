@@ -23,6 +23,7 @@ from .fanout import (
     world,
 )
 from .fanout_escape import edge_paths, paired_net
+from .native_selection import current_selection
 from .stitching_native import outline, point_mm, transaction, uid
 
 _preview = None
@@ -89,7 +90,7 @@ def selected_footprint(board, identity=None):
             raise ValueError('The selected footprint was deleted. Select it again.')
         return fp
     selected = {}
-    for item in pcbnew.GetCurrentSelection():
+    for item in current_selection():
         fp = item if isinstance(item, pcbnew.FOOTPRINT) else item.GetParentFootprint()
         if fp:
             selected[uid(fp)] = fp

@@ -304,7 +304,6 @@ def query_payload(query: Query, for_filters: bool = False) -> dict[str, Any]:
         raise LCSCError("Unsupported sorting option")
     payload: dict[str, Any] = {
         "keyword": query.keyword.strip(),
-        "catalogIdList": [query.category_id] if query.category_id is not None else [],
         "brandIdList": list(query.manufacturers),
         "encapValueList": list(query.packages),
         "productArrangeList": list(query.packaging),
@@ -315,6 +314,8 @@ def query_payload(query: Query, for_filters: bool = False) -> dict[str, Any]:
         "isDeals": False,
         "isEnvironment": False,
     }
+    if query.category_id is not None:
+        payload["wmCatalogId"] = query.category_id
     if not for_filters:
         payload.update({"currentPage": query.page, "pageSize": query.page_size})
         if query.sort_field:

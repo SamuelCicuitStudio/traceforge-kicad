@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import re
-import sys
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -432,8 +431,14 @@ class ComponentsPanel(wx.Panel):
         self.status.Wrap(max(350, self.GetClientSize().width - 160))
         self.Layout()
 
+    def select_tool(self, index):
+        self.selector.SetSelection(index)
+        self.book.SetSelection(index)
+        self.Layout()
+        self.book.GetPage(index).Layout()
+
     def on_tool(self, event=None):
-        self.book.SetSelection(self.selector.GetSelection())
+        self.select_tool(self.selector.GetSelection())
         self.host.workspace_changed()
 
     def invalidate(self):

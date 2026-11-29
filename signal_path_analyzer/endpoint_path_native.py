@@ -10,6 +10,7 @@ from collections import defaultdict, deque
 import pcbnew
 
 from .chains import series_ohms
+from .native_selection import current_selection
 from .pathfinder import RAIL
 
 
@@ -202,7 +203,7 @@ def detect(board, payload):
     if payload.get('endpoints'):
         selected = [graph.all_items.get(k) for k in payload['endpoints']]
     else:
-        selected = list(pcbnew.GetCurrentSelection())
+        selected = list(current_selection())
     supported = (pcbnew.PCB_TRACK, pcbnew.PAD, pcbnew.FOOTPRINT)
     if (len(selected) != 2 or any(not isinstance(t, supported) for t in selected) or
             identity(selected[0]) == identity(selected[1])):

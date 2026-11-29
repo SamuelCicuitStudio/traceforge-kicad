@@ -19,6 +19,7 @@ from pathlib import Path
 
 from . import layout_clone_assets as assets
 from . import layout_clone_hierarchy as hierarchy
+from .native_selection import current_selection
 
 FORMAT_VERSION = 1
 INVALID = -1_000_000
@@ -469,7 +470,7 @@ def _selected_footprints(board):
     import pcbnew
 
     found = {}
-    for item in assets.selected_items(pcbnew.GetCurrentSelection()):
+    for item in assets.selected_items(current_selection()):
         if isinstance(item, pcbnew.FOOTPRINT):
             found[_uuid(item)] = item
         elif hasattr(item, "GetParentFootprint"):
@@ -726,8 +727,9 @@ def _apply_to_board(board, payload, prepared_jobs=None):
             for fp in board.GetFootprints()
             if hierarchy.path_parts(fp.GetPath().AsString())[: len(root)] == root
         }
-        if not root or (not set(ids) <= live_ids if prepared_jobs is not None
-                        else live_ids != set(ids)):
+        if not root or (
+            not set(ids) <= live_ids if prepared_jobs is not None else live_ids != set(ids)
+        ):
             raise ValueError("Target sheet membership changed. Preview again.")
     current = _snapshot(board, fps)
     current.update(
@@ -759,8 +761,9 @@ def _apply_to_board(board, payload, prepared_jobs=None):
     if mode == "routing" and payload.get("grid_transform"):
         # The grid action explicitly relocates instances to its computed positions.
         mode = "both"
-    plan = assets.plan_options(template, current, plan, mode, graphics,
-                               selective=payload.get("selective") is True)
+    plan = assets.plan_options(
+        template, current, plan, mode, graphics, selective=payload.get("selective") is True
+    )
     if not plan["can_apply"]:
         raise ValueError("Unsafe mapping: " + "; ".join(plan["issues"]))
     changed_fps = [by_id[p["target_id"]] for p in plan["pairs"]]
@@ -780,13 +783,14 @@ def _apply_to_board(board, payload, prepared_jobs=None):
             identity = _uuid(item)
             if identity in recorded and assets._native_key(item) == recorded[identity]:
                 if item.IsLocked():
-                    raise ValueError("A previously cloned asset is locked. Unlock it before recloning.")
+                    raise ValueError(
+                        "A previously cloned asset is locked. Unlock it before recloning."
+                    )
                 removal_ids.add(identity)
     changes = plan["pairs"] if mode != "routing" else []
     source_records = {r["ref"]: r for r in template["items"]}
     expected_geometry = {
-        pair["target_id"]: geometry_key(source_records[pair["source"]])
-        for pair in changes
+        pair["target_id"]: geometry_key(source_records[pair["source"]]) for pair in changes
     }
 
     # Edit only inside KiCad's native undo transaction.  This deliberately means
@@ -836,6 +840,7 @@ def _apply_to_board(board, payload, prepared_jobs=None):
                     field.SetTextSize(pcbnew.VECTOR2I(*(pcbnew.FromMM(v) for v in style["size"])))
                     field.SetAutoThickness(False)
                     field.SetTextThickness(pcbnew.FromMM(style["thickness"]))
+
     def place(live):
         refreshed = {_uuid(fp): fp for fp in live.GetFootprints()}
         # assets.prepare() duplicates into *live*; never retain native objects
@@ -882,16 +887,19 @@ def _apply_to_board(board, payload, prepared_jobs=None):
             anchor=plan["anchor"],
             distance=[rmm(n) for n in plan["delta"]],
             ownership={_uuid(item): assets._native_key(item) for item in additions}
-            if prepared_jobs is not None else {},
+            if prepared_jobs is not None
+            else {},
         )
 
     if prepared_jobs is not None:
         prepared_jobs.append((remove_old, move, place, ownership_key))
         return dict(pairs=plan["pairs"])
+
     def job(live):
         remove_old(live)
         move(live)
         return place(live)
+
     return transaction(board, job)
 
 
@@ -975,6 +983,7 @@ def clone_grid(board, payload):
             ),
         )
         _apply_to_board(board, request, prepared_jobs=jobs)
+
     def apply(live):
         for remove_old, _, _, _ in jobs:
             remove_old(live)
@@ -994,7 +1003,8 @@ def clone_grid(board, payload):
             selection_ids=[item for result in results for item in result["selection_ids"]],
             groups_created=sum(result["groups_created"] for result in results),
             grouping_note="Existing group membership preserved."
-            if any(result["grouping_note"] for result in results) else "",
+            if any(result["grouping_note"] for result in results)
+            else "",
             ownership=[r["ownership"] for r in results],
         )
 
@@ -1010,10 +1020,9 @@ def dispatch(board, operation: str, payload: dict):
         return clone_grid(board, payload)
     if operation == "layout_clone_capture":
         snap, fps = _scope_snapshot(board, payload)
-        import pcbnew
 
         mode, graphics = assets.options(payload)
-        chosen = assets.selected_items(pcbnew.GetCurrentSelection())
+        chosen = assets.selected_items(current_selection())
         chosen = [
             i
             for i in chosen
@@ -1631,9 +1640,14 @@ def create_tab(parent, native_call):
                 f"{result.get('cloned_assets', 0)} layout assets. "
                 "Use KiCad Edit > Undo to revert. Refill zones manually before DRC. "
                 + result.get("selection_note", "")
-                + ("\nSkipped source copper by net:\n" + "\n".join(
-                    f"{net}: {count}" for net, count in sorted(result["skipped_nets"].items())
-                ) if result.get("skipped_nets") else "")
+                + (
+                    "\nSkipped source copper by net:\n"
+                    + "\n".join(
+                        f"{net}: {count}" for net, count in sorted(result["skipped_nets"].items())
+                    )
+                    if result.get("skipped_nets")
+                    else ""
+                )
             )
 
         def on_save(self, _event):

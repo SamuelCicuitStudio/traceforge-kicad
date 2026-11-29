@@ -1,3 +1,16 @@
+## 0.18.3 (KiCad 10.0.8 preview fix)
+
+- Draw managed stitching vias at their live PCB positions so the overview stays aligned after moving the board or an individual via. Ownership snapshots still protect edited or locked vias.
+- Center the board and overlays together in the preview.
+- Recognize uniformly translated managed sets during removal and regeneration. Protect individually edited geometry and locked vias.
+
+## 0.18.2 (KiCad 10.0.8 compatibility)
+
+- Fixed Components category browsing by sending LCSC's website category ID for results and filters.
+- Preserved live tool selection when KiCad's Python binding cannot convert a selected footprint field. Verified stitching preview, apply and managed removal in PCB Editor.
+- Updated Components page layout and guarded invalid supplier images.
+- Rebuilt cleanup connectivity before identifying dangling tracks and honored cancellation before geometry processing.
+
 ## 0.18.1 (Windows PCM release)
 
 Refreshed 0.18.1 (18 November 2026): supplier-neutral exact-MPN/all-occurrence assignment, cancellation/navigation and stale-lock fixes, exclusive responsive batch updates, hierarchical Layout Clone and adaptive BGA escape widths. See [release notes](docs/releases/0.18.1.md).

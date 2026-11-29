@@ -1,6 +1,7 @@
 """Hidden wx navigation and filtering checks; no live board access."""
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import wx  # noqa: E402
@@ -18,8 +19,8 @@ rows = [dict(id=str(i), net='NET'+str(i), netclass='DIGITAL', status='Remaining 
 class Host:
     colors = dict(pending='#999999', error='#ff0000')
 
-    def submit_stitching(self, fn, done, page):
-        done(fn())
+    def submit_stitching(self, fn, done, page, *, cancellable=False):
+        done(fn(SimpleNamespace(path=None)) if cancellable else fn())
 
 
 def native(operation, **payload):

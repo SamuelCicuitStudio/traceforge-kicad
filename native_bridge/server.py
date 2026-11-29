@@ -14,6 +14,7 @@ from pathlib import Path
 import pcbnew
 import wx
 
+from signal_path_analyzer.native_selection import current_selection
 from signal_path_analyzer.native_timeout import editor_timeout
 
 LIMIT = 32 * 1024 * 1024
@@ -35,7 +36,7 @@ class TransientHighlight:
         self.exact_vias = False
 
     def clear(self, board, items, restore_selection=True):
-        native_selection = ({it.m_Uuid.AsString() for it in pcbnew.GetCurrentSelection()}
+        native_selection = ({it.m_Uuid.AsString() for it in current_selection()}
                             if not restore_selection else set())
         if (self.dim_active or self.exact_vias) and self.board == board_path(board):
             if self.exact_vias:
@@ -104,6 +105,13 @@ class TransientHighlight:
             selected = {it.m_Uuid.AsString() for it in live if it.IsSelected()}
             wanted = {it.m_Uuid.AsString() for it in chosen if hasattr(it, 'GetNetCode') and
                       not isinstance(it, pcbnew.FOOTPRINT) and it.GetNetCode() > 0}
+            if selected == wanted:
+                pcbnew.Refresh()
+                if not run('highlightNet'):
+                    board.ResetNetHighLight()
+                    raise ValueError('KiCad did not handle the native Highlight Selection action.')
+                self.dim_active = True
+                return
             for item in live:
                 if item.m_Uuid.AsString() in wanted:
                     item.SetSelected()
@@ -191,7 +199,7 @@ class CanvasInteractionFilter(wx.EventFilter):
         board = pcbnew.GetBoard()
         if board is None or board_path(board) != _highlights.board:
             return
-        current = {it.m_Uuid.AsString() for it in pcbnew.GetCurrentSelection()}
+        current = {it.m_Uuid.AsString() for it in current_selection()}
         if dragged and not escape and (not current or current == _highlights.selection):
             _highlights.selection = current
             return
@@ -329,6 +337,16 @@ def dispatch(board, operation, payload):
 
         return fillet_dispatch(board, operation, payload)
 
+    if operation == 'graphics_dissolve_groups':
+        from signal_path_analyzer.graphics_native import dissolve_groups
+
+        return dissolve_groups(board)
+
+    if operation == 'graphics_apply':
+        from signal_path_analyzer.graphics_native import apply as graphics_apply
+
+        return graphics_apply(board, payload.get('mode'), payload.get('setback_mm'))
+
     if operation.startswith('rotate_'):
         from signal_path_analyzer.board_rotate_native import dispatch as rotate_dispatch
 
@@ -360,6 +378,11 @@ def dispatch(board, operation, payload):
         result['highlighted'] = len(chosen)
         result['zoomed'] = zoom_to_items(board, chosen, force=True)
         return result
+
+    if operation.startswith('width_'):
+        from signal_path_analyzer.trace_width_native import dispatch as width_dispatch
+
+        return width_dispatch(board, operation, payload)
 
     if operation.startswith('cleanup_'):
         from signal_path_analyzer import trace_cleanup_native
@@ -415,7 +438,7 @@ def dispatch(board, operation, payload):
             _highlights.exact_vias = bool(chosen)
             _highlights.dim_active = result['dimmed']
             # Return the native selection count, not a predicted filter count.
-            actual = list(pcbnew.GetCurrentSelection())
+            actual = list(current_selection())
             if {item.m_Uuid.AsString() for item in actual} != set(result['ids']):
                 raise RuntimeError('KiCad selection changed while focusing vias. Select again.')
             result['count'] = len(actual)
@@ -501,9 +524,9 @@ def dispatch(board, operation, payload):
 
         return dict(board=board_path(board), revision=signature(board),
                     dim_enabled=_highlights.dim,
-                    selection=sorted(it.m_Uuid.AsString() for it in pcbnew.GetCurrentSelection()))
+                    selection=sorted(it.m_Uuid.AsString() for it in current_selection()))
     if operation == 'selection':
-        selected = {it.m_Uuid.AsString(): it for it in pcbnew.GetCurrentSelection()
+        selected = {it.m_Uuid.AsString(): it for it in current_selection()
                     if it.IsSelected()}
         selected.update({it.m_Uuid.AsString(): it for it in items() if it.IsSelected()})
         return [dict(ref=it.GetReference()) if isinstance(it, pcbnew.FOOTPRINT) else
@@ -539,9 +562,10 @@ def dispatch(board, operation, payload):
             return zoom_to_items(board, chosen, force=True)
         chosen = _highlights.apply(board, live, set(payload.get('nets', [])),
                                    set(payload.get('refs', [])))
-        pcbnew.Refresh()
-        if payload.get('zoom', False):
-            zoom_to_items(board, chosen)
+        if not _highlights.dim_active:
+            pcbnew.Refresh()
+        if payload.get('zoom', False) and chosen:
+            pcbnew.FocusOnItem(chosen[len(chosen) // 2])
         return len(chosen)
     if operation == 'parts':
         return [(fp.GetReference(), fp.GetValue(),
@@ -637,11 +661,67 @@ class Server:
                     _highlights.clear(board, board_items(board))
                     begin(board, request.get('payload', {}), reply)
                     return
-                state['reply'] = {'result': dispatch(board, request['operation'],
+                operation = request['operation']
+                if operation in ('cleanup_scan', 'unrouted_scan', 'width_preview', 'width_apply'):
+                    self.scan_in_slices(board, operation, request.get('payload', {}), state, done)
+                    return
+                state['reply'] = {'result': dispatch(board, operation,
                                                      request.get('payload', {}))}
         except Exception as exc:
             state['reply'] = {'error': str(exc)}
         done.set()
+
+    def scan_in_slices(self, board, operation, payload, state, done):
+        from time import monotonic
+
+        from signal_path_analyzer.stitching_native import editor_frame
+
+        # Keep the live copper and connectivity stable while yielding for repaint.
+        frame = editor_frame()
+        restore = frame is not None and frame.IsEnabled()
+
+        def enable_editor():
+            nonlocal restore
+            if restore and frame:
+                frame.Enable()
+            restore = False
+
+        if operation.startswith('width_'):
+            from signal_path_analyzer.trace_width_native import width_steps
+
+            steps = width_steps(board, operation, payload, before_commit=enable_editor)
+        elif operation == 'cleanup_scan':
+            from signal_path_analyzer.trace_cleanup_native import scan_steps
+
+            steps = scan_steps(board, payload)
+        else:
+            from signal_path_analyzer.unrouted_native import scan_steps
+
+            steps = scan_steps(board, payload)
+
+        if restore:
+            frame.Disable()
+
+        def advance():
+            try:
+                if state['cancelled'] or self.stop_event.is_set():
+                    raise RuntimeError('PCB scan stopped.')
+                deadline = monotonic() + .020
+                while monotonic() < deadline:
+                    next(steps)
+                wx.CallLater(10, advance)
+                return
+            except StopIteration as finished:
+                state['reply'] = {'result': finished.value}
+            except Exception as exc:
+                state['reply'] = {'error': str(exc)}
+            finally:
+                if 'reply' in state:
+                    steps.close()
+                    enable_editor()
+                    done.set()
+
+        advance()
 
     def stop(self):
         self.stop_event.set()

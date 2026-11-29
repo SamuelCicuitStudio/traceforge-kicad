@@ -337,7 +337,16 @@ class TraceForgePanel(wx.Frame):
         bar.Add(self.refresh)
         refresh_id = wx.NewIdRef()
         self.Bind(wx.EVT_MENU, self.on_refresh, id=refresh_id)
-        self.SetAcceleratorTable(wx.AcceleratorTable([(wx.ACCEL_NORMAL, wx.WXK_F5, refresh_id)]))
+        dissolve_id = wx.NewIdRef()
+        self.Bind(wx.EVT_MENU, lambda event: self.graphics.dissolve_groups(), id=dissolve_id)
+        self.SetAcceleratorTable(
+            wx.AcceleratorTable(
+                [
+                    (wx.ACCEL_NORMAL, wx.WXK_F5, refresh_id),
+                    (wx.ACCEL_CTRL | wx.ACCEL_SHIFT, ord("U"), dissolve_id),
+                ]
+            )
+        )
 
         self.tree = htl.HyperTreeList(
             root,
@@ -457,19 +466,22 @@ class TraceForgePanel(wx.Frame):
         self.signals_workspace.add(self.unrouted, "Unrouted")
         self.notebook.AddPage(self.signals_workspace, "Signals")
         self.layout_workspace = ToolWorkspace(
-            self.notebook, self, ["Layout Clone", "Rotation", "References"]
+            self.notebook, self, ["Layout Clone", "Rotation", "References", "Graphics"]
         )
         from .board_rotate_ui import BoardRotatePanel
+        from .graphics_ui import GraphicsPanel
         from .traceforge_auto_text import create_tab as create_auto_text_tab
         from .traceforge_layout_clone import create_tab
 
         self.layout_clone = create_tab(self.layout_workspace.book, stitching)
         self.rotation = BoardRotatePanel(self.layout_workspace.book, self, stitching)
         self.auto_text = create_auto_text_tab(self.layout_workspace.book, self, stitching)
+        self.graphics = GraphicsPanel(self.layout_workspace.book, self, stitching)
         for page, label in [
             (self.layout_clone, "Layout Clone"),
             (self.rotation, "Rotation"),
             (self.auto_text, "References"),
+            (self.graphics, "Graphics"),
         ]:
             self.layout_workspace.add(page, label)
         self.notebook.AddPage(self.layout_workspace, "Layout")
@@ -571,26 +583,18 @@ class TraceForgePanel(wx.Frame):
         wx.CallAfter(self.schedule_auto_refresh)
 
     def current_tool(self):
-        index = self.notebook.GetSelection()
-        if index == 0:
-            return ("signals.paths", "signals.unrouted")[self.signals_workspace.active_index]
-        if index == 1:
-            return ("layout.clone", "layout.rotate", "layout.references")[
-                self.layout_workspace.active_index
-            ]
-        if index == 2:
-            return ("vias.stitching", "vias.fencing", "vias.array", "vias.sizes", "vias.inspector")[
-                self.via_tools.active_index
-            ]
-        if index == 3:
-            return ("routing.cleanup", "routing.teardrops", "routing.corners", "routing.fanout")[
-                self.trace_tools.active_index
-            ]
-        if index == 4:
-            return ("components.search", "components.assets", "components.library")[
-                self.components.selector.GetSelection()
-            ]
-        return ("manufacturing", "manufacturing.cost")[self.manufacturing_workspace.active_index]
+        from .workspaces import WORKSPACE_TOOLS
+
+        group = self.notebook.GetSelection()
+        choices = (
+            self.signals_workspace.active_index,
+            self.layout_workspace.active_index,
+            self.via_tools.active_index,
+            self.trace_tools.active_index,
+            self.components.selector.GetSelection(),
+            self.manufacturing_workspace.active_index,
+        )
+        return WORKSPACE_TOOLS[group][choices[group]]
 
     def legacy_tab(self):
         from .workspaces import legacy_index
@@ -624,7 +628,7 @@ class TraceForgePanel(wx.Frame):
             logging.exception("Cannot save workspace preferences")
 
     def activate_tool(self, target):
-        from .workspaces import tool_id
+        from .workspaces import TOOL_POSITIONS, tool_id
 
         target = tool_id(target)
         if target in ("view", "about"):
@@ -635,29 +639,7 @@ class TraceForgePanel(wx.Frame):
             if target == "view" and not self.visualization.nets:
                 self.visualization.on_refresh()
             return
-        group, index = (
-            {
-                "signals.paths": (0, 0),
-                "signals.unrouted": (0, 1),
-                "layout.clone": (1, 0),
-                "layout.rotate": (1, 1),
-                "layout.references": (1, 2),
-                "vias.stitching": (2, 0),
-                "vias.fencing": (2, 1),
-                "vias.array": (2, 2),
-                "vias.sizes": (2, 3),
-                "vias.inspector": (2, 4),
-                "routing.cleanup": (3, 0),
-                "routing.teardrops": (3, 1),
-                "routing.corners": (3, 2),
-                "routing.fanout": (3, 3),
-                "components.search": (4, 0),
-                "components.assets": (4, 1),
-                "components.library": (4, 2),
-                "manufacturing": (5, 0),
-                "manufacturing.cost": (5, 1),
-            }
-        )[target]
+        group, index = TOOL_POSITIONS[target]
         if group in (0, 1):
             (self.signals_workspace if group == 0 else self.layout_workspace).select(index)
         elif group in (2, 3):
@@ -665,8 +647,7 @@ class TraceForgePanel(wx.Frame):
             page.selector.SetSelection(index)
             page.book.SetSelection(index)
         elif group == 4:
-            self.components.selector.SetSelection(index)
-            self.components.book.SetSelection(index)
+            self.components.select_tool(index)
         elif group == 5:
             self.manufacturing_workspace.select(index)
         self.notebook.SetSelection(group)
@@ -802,6 +783,8 @@ class TraceForgePanel(wx.Frame):
             if tab == 3 and self.trace_tools.active_index == 0
             else self.trace_tools.teardrops.open_button
             if tab == 3 and self.trace_tools.active_index == 1
+            else self.trace_tools.widths.summary
+            if tab == 3 and self.trace_tools.active_index == 4
             else self.trace_tools.fillets.details
             if tab == 3
             else self.rotation.angle
@@ -1205,7 +1188,7 @@ class TraceForgePanel(wx.Frame):
             else "No operation is running."
         )
 
-    def submit_stitching(self, fn, done, page, cancellable=False):
+    def submit_stitching(self, fn, done, page, cancellable=False, atomic_apply=False):
         """Serialize board operations and coalesce deferred tab checks."""
         if self.closing:
             return
@@ -1223,9 +1206,7 @@ class TraceForgePanel(wx.Frame):
             self.cancel_operation.Enable()
         self.refresh.Disable()
         self.begin_activity("Scanning / working in KiCad...")
-        page.message(
-            "Working in KiCad. Large previews can take a moment.", "routed"
-        )
+        page.message("Working in KiCad. Large previews can take a moment.", "routed")
         # Keep the canvas and findings visible instead of graying out the whole tab.
         # Freeze only editable inputs while a preview is based on their values.
         controls = []
@@ -1263,7 +1244,10 @@ class TraceForgePanel(wx.Frame):
                 if enabled and child:
                     child.Enable()
             self.refresh.Enable(not self.busy and not self.actions_pending)
-            if isinstance(error, OperationCancelled) or (control and control.cancelled):
+            committed = atomic_apply and result and result.get("committed")
+            if not committed and (
+                isinstance(error, OperationCancelled) or (control and control.cancelled)
+            ):
                 page.invalidate()
                 page.message("Cancelled. No board changes were applied.", "pending")
             elif error:
@@ -1283,7 +1267,8 @@ class TraceForgePanel(wx.Frame):
                     if control:
                         control.check()
                         value = fn(control)
-                        control.check()
+                        if not (atomic_apply and value.get("committed")):
+                            control.check()
                         return value
                     return fn()
 

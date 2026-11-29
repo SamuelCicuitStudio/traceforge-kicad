@@ -9,6 +9,7 @@ from pathlib import Path
 import pcbnew
 
 from .component_library import digest, discover, read_bytes, table_libraries, within
+from .native_selection import current_selection
 from .stitching_native import transaction
 from .traceforge_layout_clone import _snapshot_fp
 
@@ -47,7 +48,7 @@ def _state(board, fp):
 
 
 def _selected(board):
-    selected = [item for item in pcbnew.GetCurrentSelection() if isinstance(item, pcbnew.FOOTPRINT)]
+    selected = [item for item in current_selection() if isinstance(item, pcbnew.FOOTPRINT)]
     if not selected:
         raise ValueError("Select the PCB footprints to update first.")
     if len(selected) > 50:

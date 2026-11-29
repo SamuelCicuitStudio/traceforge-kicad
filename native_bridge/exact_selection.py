@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import pcbnew
 
+from signal_path_analyzer.native_selection import current_selection
+
 
 def identity(item):
     return item.m_Uuid.AsString()
@@ -17,7 +19,7 @@ def live_items(board):
     for fp in board.GetFootprints():
         for item in list(fp.Pads()) + list(fp.GraphicalItems()) + list(fp.GetFields()):
             items[identity(item)] = item
-    for item in pcbnew.GetCurrentSelection():
+    for item in current_selection():
         items[identity(item)] = item
     return items
 
@@ -56,7 +58,7 @@ def _select(items, wanted):
         items[key].SetSelected()
     # KiCad 10 RebuildAndRefresh updates the native selection container from flags.
     pcbnew.Refresh()
-    return {identity(item) for item in pcbnew.GetCurrentSelection()}
+    return {identity(item) for item in current_selection()}
 
 
 def dim_other_copper(board, identities):
@@ -87,7 +89,7 @@ def dim_other_copper(board, identities):
     seeds[0].SetSelected()
     pcbnew.Refresh()
     try:
-        if {identity(item) for item in pcbnew.GetCurrentSelection()} != {identity(seeds[0])}:
+        if {identity(item) for item in current_selection()} != {identity(seeds[0])}:
             raise RuntimeError('KiCad did not synchronize the dimming selection.')
         if not run('highlightNet'):
             raise RuntimeError('KiCad did not handle its native highlight action.')

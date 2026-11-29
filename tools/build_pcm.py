@@ -55,8 +55,12 @@ def files():
         ROOT / "signal_path_analyzer/component_schema.json"
     )
     paths["plugins/signal_path_analyzer/webview.html"] = ROOT / "signal_path_analyzer/webview.html"
-    paths["plugins/signal_path_analyzer/traceforge-logo.png"] = ROOT / "icons/traceforge-dark-48.png"
-    paths["plugins/signal_path_analyzer/traceforge-logo-light.png"] = ROOT / "icons/traceforge-light-48.png"
+    paths["plugins/signal_path_analyzer/traceforge-logo.png"] = (
+        ROOT / "icons/traceforge-dark-48.png"
+    )
+    paths["plugins/signal_path_analyzer/traceforge-logo-light.png"] = (
+        ROOT / "icons/traceforge-light-48.png"
+    )
     for source in (ROOT / "signal_path_analyzer" / "manufacturing_resources").rglob("*"):
         if source.is_file() and "__pycache__" not in source.parts:
             relative = source.relative_to(ROOT / "signal_path_analyzer").as_posix()

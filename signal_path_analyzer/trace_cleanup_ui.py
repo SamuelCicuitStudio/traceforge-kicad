@@ -156,7 +156,7 @@ class TraceCleanupPanel(wx.Panel):
                 for layer in result['layers']))
             self.message(f"{len(result['redundant'])} redundant tracks; "
                          f"{result['removed_length_mm']:.6f} mm extra counted length. "
-                         f"{len(result['fusions'])} overlap groups to fuse; "
+                         f"{len(result['fusions'])} collinear groups to fuse; "
                          f"{len(result['dangling'])} dangling tracks (unchecked); "
                          f"{len(result['partial'])} retained overlaps.", 'ok')
         self.host.submit_stitching(

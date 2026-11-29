@@ -12,6 +12,7 @@ import time
 import pcbnew
 import wx
 
+from .native_selection import current_selection
 from .visualization_native import _find_teardrop_menu, _frame, _post_editor_menu
 
 _job = None
@@ -204,7 +205,7 @@ def dispatch(board, operation, payload):
     settings = _validate(payload.get('settings', {}))
     if settings['selected_only'] and not any(
             isinstance(item, (pcbnew.PAD, pcbnew.PCB_VIA))
-            for item in pcbnew.GetCurrentSelection()):
+            for item in current_selection()):
         raise ValueError('Select pads or vias in PCB Editor before applying to selected items.')
     frame = _frame()
     menu_bar = frame.GetMenuBar()

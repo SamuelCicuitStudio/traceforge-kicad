@@ -15,18 +15,21 @@ LEGACY_TO_TOOL = {
     9: "layout.references",
     10: "signals.unrouted",
 }
-TOOLS = set(LEGACY_TO_TOOL.values()) | {
-    "components.search",
-    "components.assets",
-    "components.library",
-    "manufacturing.cost",
-    "vias.fencing",
-    "vias.array",
-    "vias.sizes",
-    "vias.inspector",
-    "routing.teardrops",
-    "routing.corners",
+WORKSPACE_TOOLS = (
+    ("signals.paths", "signals.unrouted"),
+    ("layout.clone", "layout.rotate", "layout.references", "layout.graphics"),
+    ("vias.stitching", "vias.fencing", "vias.array", "vias.sizes", "vias.inspector"),
+    ("routing.cleanup", "routing.teardrops", "routing.corners", "routing.fanout",
+     "routing.widths"),
+    ("components.search", "components.assets", "components.library"),
+    ("manufacturing", "manufacturing.cost"),
+)
+TOOL_POSITIONS = {
+    tool: (workspace, position)
+    for workspace, tools in enumerate(WORKSPACE_TOOLS)
+    for position, tool in enumerate(tools)
 }
+TOOLS = set(LEGACY_TO_TOOL.values()) | set(TOOL_POSITIONS)
 
 
 def tool_id(value):
@@ -44,8 +47,10 @@ def legacy_index(value):
     value = tool_id(value)
     if value.startswith("vias."):
         return 1
-    if value in ("routing.teardrops", "routing.corners"):
+    if value.startswith("routing.") and value != "routing.fanout":
         return 3
+    if value == "layout.graphics":
+        return 8
     if value.startswith("components."):
         return 11
     if value == "manufacturing.cost":

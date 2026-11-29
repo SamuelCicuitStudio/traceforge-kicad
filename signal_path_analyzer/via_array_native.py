@@ -5,6 +5,7 @@ import secrets
 
 import pcbnew
 
+from .native_selection import current_selection
 from .stitching_native import inset_centers, outline, transaction, uid
 from .via_array import arrange
 
@@ -13,7 +14,7 @@ _preview = None
 
 def _selected(board):
     live = {uid(v): v for v in board.GetTracks() if isinstance(v, pcbnew.PCB_VIA)}
-    chosen = {uid(v): live[uid(v)] for v in pcbnew.GetCurrentSelection()
+    chosen = {uid(v): live[uid(v)] for v in current_selection()
               if isinstance(v, pcbnew.PCB_VIA) and uid(v) in live and v.IsSelected()}
     if not chosen:
         raise ValueError('Select the vias in PCB Editor, then click Read selection.')

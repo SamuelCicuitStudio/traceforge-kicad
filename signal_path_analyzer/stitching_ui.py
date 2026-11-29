@@ -40,9 +40,11 @@ class BoardOverview(wx.Panel):
             return (0, 0, 1, 12, 12)
         xs, ys = zip(*points)
         size = self.GetClientSize()
-        scale = min(max(size.width - 24, 1) / max(max(xs) - min(xs), 1),
-                    max(size.height - 24, 1) / max(max(ys) - min(ys), 1))
-        return min(xs), min(ys), scale, 12, 12
+        width, height = max(xs) - min(xs), max(ys) - min(ys)
+        scale = min(max(size.width - 24, 1) / max(width, 1),
+                    max(size.height - 24, 1) / max(height, 1))
+        return (min(xs), min(ys), scale, (size.width - width * scale) / 2,
+                (size.height - height * scale) / 2)
 
     def world(self, pos):
         x0, y0, scale, ox, oy = self.transform()
@@ -152,7 +154,7 @@ class BoardOverview(wx.Panel):
         dc.SetPen(wx.TRANSPARENT_PEN)
         dc.SetBrush(wx.Brush(self.colors['routed']))
         for group in self.scene.get('sets', []):
-            coordinates_list = list((group.get('record') or {}).get('vias', {}).values())
+            coordinates_list = group['points']
             stride = max(1, (len(coordinates_list) + 4999) // 5000)
             for coordinates in coordinates_list[::stride]:
                 dc.DrawCircle(screen(coordinates), 2)
@@ -711,8 +713,12 @@ class StitchingPanel(wx.ScrolledWindow):
         if not ids:
             self.message('Choose a managed stitching set first.', 'warning')
             return
-        counts = Counter({g['id']: g['count'] for g in self.scene['sets']})
+        counts = Counter({g['id']: g['removable'] for g in self.scene['sets']})
         count = sum(counts[k] for k in ids)
+        if not count:
+            self.message('No removable vias in these sets. Edited or locked vias are preserved.',
+                         'warning')
+            return
         if wx.MessageBox(f'Remove {count} managed stitching vias from {len(ids)} sets?\n'
                          'Ordinary routing vias and unmanaged group members are preserved.',
                          'Remove stitching', wx.YES_NO | wx.NO_DEFAULT | wx.ICON_QUESTION,

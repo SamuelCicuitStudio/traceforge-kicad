@@ -2,6 +2,10 @@
 import hashlib
 import json
 import secrets
+import threading
+import time
+from collections import Counter
+from concurrent.futures import Future
 from pathlib import Path
 
 import pcbnew
@@ -39,8 +43,13 @@ def snapshot(board, net='', cancel=None):
         except (OSError, ValueError, KeyError, TypeError) as exc:
             raise ValueError('Fanout ownership metadata could not be read. Preserve it '
                              'and resolve the error before cleanup.') from exc
+    tracks = list(board.GetTracks())
+    anchors = {(pos.x, pos.y) for footprint in board.GetFootprints()
+               for pad in footprint.Pads() for pos in (pad.GetPosition(),)}
+    anchors.update((pos.x, pos.y) for item in tracks if isinstance(item, pcbnew.PCB_VIA)
+                   for pos in (item.GetPosition(),))
     rows = []
-    for item in board.GetTracks():
+    for item in tracks:
         if cancel:
             cancel()
         if isinstance(item, pcbnew.PCB_VIA) or (net and item.GetNetname() != net):
@@ -52,14 +61,13 @@ def snapshot(board, net='', cancel=None):
                          name=item.GetNetname(), net=item.GetNetCode(),
                          layer=pcbnew.LayerName(item.GetLayer()), width=item.GetWidth(),
                          start=[start.x, start.y], end=[end.x, end.y],
+                         anchored=[point for point in ((start.x, start.y), (end.x, end.y))
+                                   if point in anchors],
                          mid=[mid.x, mid.y] if mid else None,
                          mask=[item.HasSolderMask(), item.GetLocalSolderMaskMargin()],
                          protected=bool(item.IsLocked() or item.GetParentGroup() or
                                         item.m_Uuid.AsString() in managed),
                          length_mm=item.GetLength() / 1e6))
-        if len(rows) > 30000:
-            raise ValueError('Cleanup previews support up to 30,000 tracks/arcs. '
-                             'Enter an individual net name to narrow the scan.')
     rows.sort(key=lambda row: row['id'])
     digest = hashlib.sha256(json.dumps(rows, sort_keys=True).encode()).hexdigest()
     return rows, digest
@@ -89,48 +97,80 @@ def focus_ids(board, payload):
     return expanded | {identity for identity in identities if not identity.startswith('fuse:')}
 
 
+def scan_steps(board, payload):
+    global _preview
+    _preview = None
+    cancel = checker(payload.get('cancel_file'))
+    net = str(payload.get('net', '')).strip()
+    names = {n.GetNetname() for n in board.GetNetsByNetcode().values()}
+    if net and net not in names:
+        raise ValueError('Net name was not found in this board. Use the exact net name.')
+    rows, digest = snapshot(board, net, cancel=cancel)
+    info = overview(board)
+    layers = info['layers']
+    visibility = info['layer_visibility']
+    finished = Future()
+
+    def analyze_copper():
+        try:
+            finished.set_result(analyze(rows, check=cancel))
+        except Exception as exc:
+            finished.set_exception(exc)
+
+    threading.Thread(target=analyze_copper, daemon=True).start()
+    while not finished.done():
+        cancel()
+        yield
+    analysis = finished.result()
+    for group in analysis['fusions']:
+        group['id'] = 'fuse:' + hashlib.sha256(
+            '|'.join(group['ids']).encode()).hexdigest()[:20]
+        group['reason'] = f"Fuse {len(group['ids'])} collinear tracks"
+        start, end = group['start'], group['end']
+        group['length_mm'] = ((end[0] - start[0]) ** 2 + (end[1] - start[1]) ** 2) ** .5 / 1e6
+    excluded = {identity for group in analysis['fusions'] for identity in group['ids']}
+    excluded.update(row['id'] for row in analysis['redundant'])
+    by_id = {item.m_Uuid.AsString(): item for item in board.GetTracks()}
+    board.BuildConnectivity()
+    connectivity = board.GetConnectivity()
+    dangling = []
+    endpoints = Counter((row['net'], row['layer'], tuple(pos))
+                        for row in rows if row['start'] != row['end']
+                        for pos in (row['start'], row['end']))
+    for row in rows:
+        cancel()
+        yield
+        if row['protected'] or row['net'] <= 0 or row['id'] in excluded:
+            continue
+        if row['start'] != row['end'] and all(
+                endpoints[row['net'], row['layer'], tuple(pos)] > 1
+                for pos in (row['start'], row['end'])):
+            continue
+        if connectivity.TestTrackEndpointDangling(by_id[row['id']], False):
+            dangling.append(dict(id=row['id'], net=row['name'], layer=row['layer'],
+                                 length_mm=row['length_mm'], keep=[],
+                                 reason='Dangling endpoint: review before removal'))
+    _preview = dict(analysis, dangling=dangling, token=secrets.token_hex(16), net=net,
+                    board=board.GetFileName(), digest=digest, scanned=len(rows),
+                    overview=info,
+                    layers=layers, layer_visibility=visibility,
+                    layer_tracks={layer: sum(row['layer'] == layer for row in rows)
+                                  for layer in layers})
+    return _preview
+
+
 def dispatch(board, operation, payload):
     global _preview
     if operation == 'cleanup_info':
         return overview(board)
     if operation == 'cleanup_scan':
-        cancel = checker(payload.get('cancel_file'))
-        net = str(payload.get('net', '')).strip()
-        names = {n.GetNetname() for n in board.GetNetsByNetcode().values()}
-        if net and net not in names:
-            raise ValueError('Net name was not found in this board. Use the exact net name.')
-        rows, digest = snapshot(board, net, cancel=cancel)
-        info = overview(board)
-        layers = info['layers']
-        visibility = info['layer_visibility']
-        analysis = analyze(rows, check=cancel)
-        for group in analysis['fusions']:
-            group['id'] = 'fuse:' + hashlib.sha256(
-                '|'.join(group['ids']).encode()).hexdigest()[:20]
-            group['reason'] = f"Fuse {len(group['ids'])} overlapping tracks"
-            start, end = group['start'], group['end']
-            group['length_mm'] = ((end[0] - start[0]) ** 2 + (end[1] - start[1]) ** 2) ** .5 / 1e6
-        fused = {identity for group in analysis['fusions'] for identity in group['ids']}
-        redundant = {row['id'] for row in analysis['redundant']}
-        by_id = {item.m_Uuid.AsString(): item for item in board.GetTracks()}
-        board.BuildConnectivity()
-        connectivity = board.GetConnectivity()
-        dangling = []
-        for row in rows:
-            cancel()
-            if row['protected'] or row['net'] <= 0 or row['id'] in redundant | fused:
-                continue
-            if connectivity.TestTrackEndpointDangling(by_id[row['id']], False):
-                dangling.append(dict(id=row['id'], net=row['name'], layer=row['layer'],
-                                     length_mm=row['length_mm'], keep=[],
-                                     reason='Dangling endpoint: review before removal'))
-        _preview = dict(analysis, dangling=dangling, token=secrets.token_hex(16), net=net,
-                        board=board.GetFileName(), digest=digest, scanned=len(rows),
-                        overview=info,
-                        layers=layers, layer_visibility=visibility,
-                        layer_tracks={layer: sum(row['layer'] == layer for row in rows)
-                                      for layer in layers})
-        return _preview
+        steps = scan_steps(board, payload)
+        while True:
+            try:
+                next(steps)
+            except StopIteration as finished:
+                return finished.value
+            time.sleep(.0001)
     if operation != 'cleanup_remove':
         raise ValueError('Unknown trace cleanup operation.')
     identities = validate(board, payload)

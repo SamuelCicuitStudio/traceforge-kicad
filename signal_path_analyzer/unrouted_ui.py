@@ -72,7 +72,12 @@ class UnroutedPanel(wx.Panel):
             self.summary = result
             self.loaded = True
             self.fill()
-        self._call('unrouted_scan', done)
+        if self.native is None:
+            self.message('Open this tool through the PCB Editor native bridge.', 'error')
+            return
+        self.host.submit_stitching(
+            lambda cancel: self.native('unrouted_scan', cancel_file=cancel.path),
+            done, self, cancellable=True)
 
     def fill(self):
         selected = self.table.GetFirstSelected()
